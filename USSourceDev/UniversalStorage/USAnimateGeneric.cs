@@ -1490,8 +1490,107 @@ namespace UniversalStorage2
 			}
 		}
 
+        private bool DeployedBayUnderDoor(bool primary)
+        {
+            var parts = HighLogic.LoadedSceneIsEditor ? EditorLogic.fetch.ship.parts : part.vessel.parts;
+
+            foreach (Part p in parts)
+            {
+                USAdvancedScience bay = p.FindModuleImplementing<USAdvancedScience>();
+
+                if (bay == null || !bay.IsDeployed || !DoorCovers(primary, p))
+                    continue;
+
+                string message = primary ? "#autoLOC_US_PrimaryBayObstruction" : "#autoLOC_US_SecondaryBayObstruction";
+
+                ScreenMessages.PostScreenMessage(Localizer.Format(message, p.partInfo.title, part.partInfo.title), 10f, ScreenMessageStyle.UPPER_CENTER);
+
+                return true;
+            }
+
+            return false;
+        }
+
+        // Would this door, when closed, sit outside the target part?
+        public bool DoorCovers(bool primary, Part target)
+        {
+            Animation[] anims = primary ? _animsPrimary : _animsSecondary;
+            string animationName = primary ? primaryAnimationName : secondaryAnimationName;
+            string colliderName = primary ? "PrimaryDoorCollider" : "SecondaryDoorCollider";
+
+            if (anims == null || anims.Length == 0 || target == part)
+                return false;
+
+            Renderer[] renderers = target.FindModelComponents<Renderer>()
+                .Where(r => r.enabled && r.gameObject.activeInHierarchy).ToArray();
+
+            if (renderers.Length == 0)
+                return false;
+
+            Bounds bounds = renderers[0].bounds;
+
+            for (int i = 1; i < renderers.Length; i++)
+                bounds.Encapsulate(renderers[i].bounds);
+
+            Vector3 axis = part.transform.up;
+            Vector3 offset = bounds.center - part.transform.position;
+            Vector3 radial = Vector3.ProjectOnPlane(offset, axis);
+
+            if (radial.magnitude < 0.05f || radial.magnitude > 5)
+                return false;
+
+            // Cast inwards from well outside, stopping at the target
+            Ray ray = new Ray(bounds.center + radial.normalized * 10, -radial.normalized);
+
+            // Pose the doors closed for the test, then put everything back
+            Transform[] transforms = anims.Where(a => a != null).SelectMany(a => a.GetComponentsInChildren<Transform>(true)).Distinct().ToArray();
+            Vector3[] positions = transforms.Select(t => t.localPosition).ToArray();
+            Quaternion[] rotations = transforms.Select(t => t.localRotation).ToArray();
+            Vector3[] scales = transforms.Select(t => t.localScale).ToArray();
+
+            foreach (Animation anim in anims)
+            {
+                if (anim == null)
+                    continue;
+
+                AnimationState state = anim[animationName];
+                bool enabled = state.enabled;
+                float time = state.time;
+                float weight = state.weight;
+
+                state.enabled = true;
+                state.weight = 1;
+                state.time = 0;
+                anim.Sample();
+
+                state.time = time;
+                state.weight = weight;
+                state.enabled = enabled;
+            }
+
+            Physics.SyncTransforms();
+
+            RaycastHit hit;
+            bool covers = part.FindModelComponents<Collider>()
+                .Any(c => c.name == colliderName && c.enabled && c.gameObject.activeInHierarchy && c.Raycast(ray, out hit, 10));
+
+            for (int i = 0; i < transforms.Length; i++)
+            {
+                transforms[i].localPosition = positions[i];
+                transforms[i].localRotation = rotations[i];
+                transforms[i].localScale = scales[i];
+            }
+
+            Physics.SyncTransforms();
+
+            return covers;
+        }
+
         private bool PrimaryCollisionCheck()
         {
+            if (DeployedBayUnderDoor(true))
+                return true;
+
             if (_PrimaryObstructionSources == null)
                 return false;
 
@@ -1535,6 +1634,9 @@ namespace UniversalStorage2
 
         private bool SecondaryCollisionCheck()
         {
+            if (DeployedBayUnderDoor(false))
+                return true;
+
             if (_SecondaryObstructionSources == null)
                 return false;
 

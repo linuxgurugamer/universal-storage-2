@@ -109,6 +109,7 @@ namespace UniversalStorage2
         private string _localizedConcurrentFullString = "<color=orange>[<<1>>]: Can only store 1 sample at a time";
 
         private Coroutine _waitForDoors;
+        private bool _runPending;
 
         public override void OnAwake()
         {
@@ -145,6 +146,10 @@ namespace UniversalStorage2
             _localizedInoperabletring = Localizer.Format(inoperableMessage, experiment.experimentTitle);
             _localizedStorageFullString = Localizer.Format(storageFullMessage, experiment.experimentTitle);
             _localizedConcurrentFullString = Localizer.Format(concurrentFullMessage, concurrentExperimentLimit);
+
+            // Recover bays left marked full, with no data, by a stock DeployExperiment call
+            if (Deployed && !Inoperable && GetScienceCount() == 0)
+                Deployed = false;
 
             if (!string.IsNullOrEmpty(deployAnimationName))
             {
@@ -386,6 +391,9 @@ namespace UniversalStorage2
         [KSPEvent(guiActive = true, guiName = "#autoLOC_502050" /* Deploy */, active = true)]
         private void ToggleEvent()
         {
+            if (_runPending || (!IsDeployed && OpenShroudThen(ToggleEvent)))
+                return;
+
             if (IsDeployed)
             {
                 if (greeblesActive)
@@ -743,10 +751,86 @@ namespace UniversalStorage2
             GatherScienceData();
         }
 
+        // If a closed shroud door covers this bay, open it and carry on once it has finished
+        private bool OpenShroudThen(System.Action next)
+        {
+            if (!HighLogic.LoadedSceneIsFlight && !HighLogic.LoadedSceneIsEditor)
+                return false;
+
+            var parts = HighLogic.LoadedSceneIsEditor ? EditorLogic.fetch.ship.parts : part.vessel.parts;
+
+            foreach (Part p in parts)
+            {
+                USAnimateGeneric shroud = p.FindModuleImplementing<USAnimateGeneric>();
+
+                if (shroud == null)
+                    continue;
+
+                // A door that is still opening counts as closed until it stops
+                bool primaryMoving = shroud.primaryAnimationState == ModuleAnimateGeneric.animationStates.MOVING;
+                bool secondaryMoving = shroud.secondaryAnimationState == ModuleAnimateGeneric.animationStates.MOVING;
+
+                bool primary = (!shroud.primaryDeployed || primaryMoving) && shroud.DoorCovers(true, part);
+                bool secondary = !primary && (!shroud.secondaryDeployed || secondaryMoving) && shroud.DoorCovers(false, part);
+
+                if (!primary && !secondary)
+                    continue;
+
+                if (primary ? shroud.primaryDeployed : shroud.secondaryDeployed)
+                {
+                    // Already opening, perhaps for another bay
+                    _runPending = true;
+                    StartCoroutine(WaitForShroud(shroud, primary, next));
+                    return true;
+                }
+
+                BaseEvent door = shroud.Events[primary ? "toggleEventPrimary" : "toggleEventSecondary"];
+
+                // Locked or otherwise unavailable doors stay shut
+                if (!door.active)
+                {
+                    ScreenMessages.PostScreenMessage("<color=orange>" + part.partInfo.title + " is blocked by a closed bay door</color>", 5, ScreenMessageStyle.UPPER_CENTER);
+                    return true;
+                }
+
+                _runPending = true;
+                door.Invoke();
+                StartCoroutine(WaitForShroud(shroud, primary, next));
+                return true;
+            }
+
+            return false;
+        }
+
+        private IEnumerator WaitForShroud(USAnimateGeneric shroud, bool primary, System.Action next)
+        {
+            while (shroud != null && (primary ? shroud.primaryAnimationState : shroud.secondaryAnimationState) == ModuleAnimateGeneric.animationStates.MOVING)
+                yield return null;
+
+            _runPending = false;
+
+            if (shroud == null || (primary ? shroud.primaryDeployed : shroud.secondaryDeployed))
+                next();
+        }
+
+        // Staging, action groups and other mods can run the experiment through here
+        public override void OnActive()
+        {
+            if (useStaging)
+                GatherScienceData(true);
+        }
+
         public void GatherScienceData(bool silent = false)
         {
+            // Ignore repeat requests while the doors are still opening
+            if (_runPending)
+                return;
+
             if (CanConduct(silent))
             {
+                if (OpenShroudThen(() => GatherScienceData(silent)))
+                    return;
+
                 if (greeblesActive && !IsDeployed && _deployAnim != null)
                 {
                     ToggleEvent();
@@ -754,6 +838,7 @@ namespace UniversalStorage2
                     _tglEvent.active = false;
                     _tglAction.active = false;
 
+                    _runPending = true;
                     StartCoroutine(WaitForDeploy(silent, false));
                 }
                 else
@@ -770,6 +855,9 @@ namespace UniversalStorage2
 
         private void GatherScience(bool silent)
         {
+            if (_runPending || OpenShroudThen(() => GatherScience(silent)))
+                return;
+
             if (greeblesActive && !IsDeployed && _deployAnim != null)
             {
                 ToggleEvent();
@@ -777,6 +865,7 @@ namespace UniversalStorage2
                 _tglEvent.active = false;
                 _tglAction.active = false;
 
+                _runPending = true;
                 StartCoroutine(WaitForDeploy(silent, true));
             }
             else
@@ -849,6 +938,7 @@ namespace UniversalStorage2
 
             _tglEvent.active = true;
             _tglAction.active = true;
+            _runPending = false;
 
             RunExperiment(silent, overwrite);
         }
