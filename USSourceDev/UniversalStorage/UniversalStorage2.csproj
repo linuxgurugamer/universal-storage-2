@@ -41,6 +41,10 @@
     <Reference Include="$(KSPDIR)\KSP_x64_Data\Managed\UnityEngine*.dll">
       <Private>False</Private>
     </Reference>
+    <Reference Include="0Harmony">
+      <HintPath>$(KSPDIR)\GameData\000_Harmony\0Harmony.dll</HintPath>
+      <Private>False</Private>
+    </Reference>
     <Reference Include="System" />
   </ItemGroup>
   <ItemGroup>
@@ -71,6 +75,7 @@
     <Compile Include="SwitchModules\USDragSwitch.cs" />
     <Compile Include="USDecouple.cs" />
     <Compile Include="Utilities\USEvents.cs" />
+    <Compile Include="Utilities\USHarmonyPatches.cs" />
     <Compile Include="SwitchModules\USFuelSwitch.cs" />
     <Compile Include="SwitchModules\USJettisonSwitch.cs" />
     <Compile Include="SwitchModules\USMassSwitch.cs" />
@@ -122,7 +127,7 @@ IF "%25KSPDIR%25"=="" (
 
 start /D $(SolutionDir) /WAIT deploy.bat  $(TargetDir) $(TargetFileName) $(TargetName)
 
-if $(ConfigurationName) == Release (	
+if $(ConfigurationName) == Release (
 
 	start /D $(SolutionDir) /WAIT buildRelease.bat $(TargetDir) $(TargetFileName) $(TargetName)
 
@@ -132,10 +137,10 @@ if $(ConfigurationName) == Release (
   <PropertyGroup>
     <PreBuildEvent>
 "$(DevEnvDir)\texttransform.exe" "$(ProjectDir)AssemblyVersion.tt"
-    
+
 </PreBuildEvent>
   </PropertyGroup>
-  <!-- To modify your build process, add your task inside one of the targets below and uncomment it. 
+  <!-- To modify your build process, add your task inside one of the targets below and uncomment it.
        Other similar extension points exist, see Microsoft.Common.targets.
   <Target Name="BeforeBuild">
   </Target>
